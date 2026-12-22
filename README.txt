@@ -4,7 +4,7 @@ HOORA DISPATCH — Setup
 2. In Project Settings > Script Properties set DISPATCH_KEY to a long random secret and FOLDER_ID to the ID of a Drive folder accessible to the script owner.
 3. Deploy as a web app, executing as the owner. Choose an access setting appropriate for your organization and intended users. Browser access must match that setting. Public access with a shared key is suitable only for a controlled pilot. Use organization authentication and role-based access for production.
 4. Host the contents of this folder on an HTTPS static host. Open index.html, enter the deployed /exec URL and key in Connection settings. Camera access requires HTTPS and permission. External PDF and scanner libraries require internet access.
-5. Upload a PDF, review its extracted manifest ID, courier and AWBs, then save. Select the manifest to scan. After syncing, enter FE details and sign. Acknowledge pending parcels before completing handover.
+5. Upload a PDF, review its extracted manifest ID, courier and AWBs, then save. Tick one or more manifests of the same courier and scan them together; one FE signature completes each of them with its own signed PDF. The URL, key, selection and scan data stay saved in the browser until you clear them. After syncing, enter FE details and sign. Acknowledge pending parcels before completing handover.
 
 Data
 The script creates DispatchManifests, DispatchAWBs and DispatchAudit sheets. Original PDFs, signature images and signed PDFs are saved separately in the configured Drive folder. Manifest IDs must be unique. The browser retains queued scans in local storage and retries when online. Initial manifest selection requires a connection. Keep the same browser to recover queued scans.

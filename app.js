@@ -1,44 +1,82 @@
 const $=id=>document.getElementById(id);
 const say=t=>$('msg').textContent=t;
-let cfg=JSON.parse(sessionStorage.getItem('cfg')||'{}'), current='', data=null, file=null;
-let queue=JSON.parse(localStorage.getItem('dispatchQueue')||'[]');
-const saveQ=()=>localStorage.setItem('dispatchQueue',JSON.stringify(queue));
+const get=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
+const put=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+let cfg=get('hd.cfg',null)||JSON.parse(sessionStorage.getItem('cfg')||'{}');
+let list=get('hd.list',[]), selected=get('hd.selected',[]), data=get('hd.data',{}), recent=get('hd.recent',[]), file=null;
+let queue=get('dispatchQueue',[]);
+const saveQ=()=>put('dispatchQueue',queue);
+const keep=()=>{put('hd.list',list);put('hd.selected',selected);put('hd.data',data);put('hd.recent',recent)};
+const courierKey=c=>String(c).trim().toLowerCase();
+const chosen=()=>selected.map(id=>data[id]).filter(Boolean);
+const open_=()=>chosen().filter(d=>d.state==='Open');
 async function api(action,extra={}){
   if(!cfg.url||!cfg.key)throw Error('Connect in settings first.');
-  const r=await fetch(cfg.url,{method:'POST',body:JSON.stringify({action,key:cfg.key,manifest:current,...extra})});
+  const r=await fetch(cfg.url,{method:'POST',body:JSON.stringify({action,key:cfg.key,...extra})});
   const j=await r.json();if(!j.ok)throw Error(j.error||'Request failed');return j;
 }
+function drawList(){
+  const first=list.find(m=>selected.includes(m.id));
+  $('manlist').replaceChildren();$('oldlist').replaceChildren();
+  for(const m of list){
+    const label=document.createElement('label'),box=document.createElement('input'),span=document.createElement('span');
+    label.className='pick';box.type='checkbox';box.value=m.id;box.checked=selected.includes(m.id);
+    box.disabled=!!first&&courierKey(m.courier)!==courierKey(first.courier);
+    box.onchange=()=>select(box.checked?[...selected,m.id]:selected.filter(x=>x!==m.id));
+    span.textContent=m.id+' · '+m.courier+' · '+m.state;label.append(box,span);
+    $(m.state==='Open'?'manlist':'oldlist').append(label);
+  }
+  if(!$('manlist').children.length)$('manlist').textContent=list.length?'No open manifests.':'No manifests loaded yet.';
+  $('oldBox').hidden=!$('oldlist').children.length;
+  $('picked').textContent=selected.length?selected.length+' selected, courier '+(first?first.courier:''):'Tick one or more from the same courier.';
+}
 async function manifests(){
-  const j=await api('manifests'), old=current;
-  $('man').replaceChildren(new Option('Select manifest',''));
-  j.manifests.forEach(m=>$('man').add(new Option(m.id+' · '+m.courier+' · '+m.state,m.id)));
-  $('man').value=old;
+  const j=await api('manifests');list=j.manifests;
+  selected=selected.filter(id=>list.some(m=>m.id===id));keep();drawList();
 }
 async function load(){
-  if(!current){data=null;$('active').hidden=$('handover').hidden=true;return}
-  const j=await api('list');if(j.manifest!==current)return;
-  data=j;render();
+  await Promise.all(selected.map(async id=>{
+    const j=await api('list',{manifest:id});
+    for(const q of queue){const r=q.manifest===id&&j.rows.find(x=>x.awb===q.awb);if(r){r.scanned=true;r.time=q.time}}
+    data[id]=j;
+  }));
+  keep();render();
 }
+function item(text){const li=document.createElement('li');li.textContent=text;return li}
 function render(){
-  if(!data)return;
-  const done=data.rows.filter(r=>r.scanned), left=data.rows.filter(r=>!r.scanned);
-  $('active').hidden=false;$('handover').hidden=data.state!=='Open';
-  $('scanArea').hidden=data.state!=='Open';
-  $('title').textContent=data.manifest+' · '+data.courier+' · '+data.state;
-  $('total').textContent=data.rows.length;$('done').textContent=done.length;$('left').textContent=left.length;
-  for(const [id,rs] of [['pending',left],['scanned',done]]){
-    $(id).replaceChildren(...rs.map(r=>{const li=document.createElement('li');li.textContent=r.awb+(r.time?' · '+new Date(r.time).toLocaleString():'');return li}));
-  }
-  $('final').hidden=!data.finalUrl;if(data.finalUrl)$('final').href=data.finalUrl;
+  const all=chosen(), isOpen=open_().length>0;
+  const rows=all.flatMap(d=>d.rows.map(r=>({...r,manifest:d.manifest})));
+  const done=rows.filter(r=>r.scanned), left=rows.filter(r=>!r.scanned);
+  $('active').hidden=!all.length;$('handover').hidden=$('scanArea').hidden=!isOpen;
+  $('title').textContent=all.length===1?all[0].manifest+' · '+all[0].courier+' · '+all[0].state:all.length?all.length+' manifests · '+all[0].courier:'';
+  $('total').textContent=rows.length;$('done').textContent=done.length;$('left').textContent=left.length;
+  const tag=r=>all.length>1?' · '+r.manifest:'';
+  for(const [id,rs] of [['pending',left],['scanned',done]])
+    $(id).replaceChildren(...rs.map(r=>item(r.awb+tag(r)+(r.time?' · '+new Date(r.time).toLocaleString():''))));
+  const mine=recent.filter(r=>selected.includes(r.manifest));
+  const status=r=>queue.some(q=>q.manifest===r.manifest&&q.awb===r.awb)?'Waiting to sync':'✓ Saved to sheet';
+  $('recent').replaceChildren(...mine.map(r=>item(r.awb+' · '+r.manifest+' · '+new Date(r.time).toLocaleTimeString()+' · '+status(r))));
+  $('last').hidden=!mine.length;
+  if(mine.length){const b=document.createElement('b'),s=document.createElement('small');b.textContent=mine[0].awb;
+    s.textContent=mine[0].manifest+' · '+new Date(mine[0].time).toLocaleString()+' · '+status(mine[0]);$('last').replaceChildren('Last scan',b,s)}
+  $('final').replaceChildren(...all.filter(d=>d.finalUrl).map(d=>{const a=document.createElement('a');a.href=d.finalUrl;a.target='_blank';a.rel='noopener';a.textContent='Open signed PDF for '+d.manifest;a.style.display='block';return a}));
 }
-$('url').value=cfg.url||'';$('key').value=cfg.key||'';$('setup').open=!cfg.url;
-$('connect').onclick=async()=>{try{
+async function select(ids){
+  await stop();selected=ids;keep();clearSig();$('ack').checked=false;drawList();render();
+  try{await load();say(ids.length?'Selection saved.':'Select a manifest.')}catch(e){say('Showing saved data. '+e.message)}
+}
+$('url').value=cfg.url||'';$('key').value=cfg.key||'';$('setup').open=!cfg.url||!cfg.key;
+if(cfg.key)put('hd.cfg',cfg);
+$('connect').onclick=async()=>{const old=cfg;try{
   const url=$('url').value.trim();if(!/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec$/.test(url))throw Error('Enter the deployed /exec URL.');
-  cfg={url,key:$('key').value};await manifests();sessionStorage.setItem('cfg',JSON.stringify(cfg));$('setup').open=false;say('Connected.');
-}catch(e){say(e.message)}};
-$('refresh').onclick=()=>manifests().catch(e=>say(e.message));
-$('man').onchange=async()=>{await stop();current=$('man').value;data=null;$('active').hidden=$('handover').hidden=true;clearSig();$('ack').checked=false;$('final').hidden=true;
-  try{await load();say('Manifest selected.')}catch(e){say(e.message)}};
+  cfg={url,key:$('key').value};
+  const j=await api('manifests');
+  if(old.url&&old.url!==url){selected=[];data={};recent=[]}
+  list=j.manifests;put('hd.cfg',cfg);keep();drawList();render();if(selected.length)await load();$('setup').open=false;say('Connected.');
+}catch(e){cfg=old;say(e.message)}};
+$('forget').onclick=()=>{cfg={url:cfg.url};put('hd.cfg',cfg);sessionStorage.removeItem('cfg');$('key').value='';say('Key removed from this device.')};
+$('refresh').onclick=()=>manifests().then(load).then(()=>say('Refreshed.')).catch(e=>say(e.message));
+$('none').onclick=()=>select([]);
 async function pdfDoc(bytes){
   if(!window.pdfjsLib)throw Error('PDF library unavailable');
   pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -63,28 +101,54 @@ async function read(file){
 }
 const b64=bytes=>{let s='';const b=new Uint8Array(bytes);for(let i=0;i<b.length;i+=8192)s+=String.fromCharCode(...b.subarray(i,i+8192));return btoa(s)};
 $('file').onchange=async()=>{file=$('file').files[0];if(!file)return;
+  store('put',file);$('fileName').textContent='';
   try{const r=await read(file);$('mid').value=r.id;$('courier').value=r.courier.trim();$('awbs').value=r.awbs.join('\n');
-    say('Extracted '+r.awbs.length+' AWBs'+(r.count?' of '+r.count+' expected':'')+'. Review all fields before saving.');
+    saveDraft();say('Extracted '+r.awbs.length+' AWBs'+(r.count?' of '+r.count+' expected':'')+'. Review all fields before saving.');
   }catch(e){say('PDF extraction failed: '+e.message)}};
 $('upload').onclick=async()=>{try{
   const manifest=$('mid').value.trim(),courier=$('courier').value.trim(),awbs=$('awbs').value.trim().split(/\s+/).filter(Boolean);
   if(!file||!manifest||!courier||!awbs.length)throw Error('PDF, manifest ID, courier and AWBs are required.');
   await api('upload',{manifest,courier,awbs,pdf:b64(await file.arrayBuffer())});
-  current=manifest;await manifests();await load();say('Manifest saved.');
+  file=null;$('file').value='';$('fileName').textContent='';for(const k of ['mid','courier','awbs'])$(k).value='';
+  saveDraft();store('delete');
+  await manifests();
+  const first=list.find(m=>m.id===selected[0]);
+  await select(first&&courierKey(first.courier)===courierKey(courier)?[...new Set([...selected,manifest])]:[manifest]);
+  say('Manifest saved and selected.');
 }catch(e){say(e.message)}};
+// The upload form survives a page reload, including the chosen PDF.
+function store(op,value){return new Promise(res=>{try{
+  const o=indexedDB.open('hoora-dispatch',1);o.onupgradeneeded=()=>o.result.createObjectStore('f');o.onerror=()=>res(null);
+  o.onsuccess=()=>{const t=o.result.transaction('f','readwrite'),f=t.objectStore('f');
+    const q=op==='put'?f.put(value,'pdf'):op==='get'?f.get('pdf'):f.delete('pdf');t.oncomplete=()=>res(q.result);t.onerror=()=>res(null)};
+}catch(e){res(null)}})}
+const fields=['mid','courier','awbs','fe','phone'];
+function saveDraft(){put('hd.draft',{...Object.fromEntries(fields.map(k=>[k,$(k).value])),open:$('uploadBox').open})}
+const draft=get('hd.draft',{});
+for(const k of fields){$(k).value=draft[k]||'';$(k).addEventListener('input',saveDraft)}
+$('uploadBox').open=!!draft.open;$('uploadBox').ontoggle=saveDraft;
+store('get').then(f=>{if(f&&!file){file=f;$('fileName').textContent='Saved PDF: '+f.name}});
 let flushing=false;
 async function flush(){
-  if(flushing)return;flushing=true;
-  try{while(queue.length){const q=queue[0];await api('scan',{manifest:q.manifest,awb:q.awb,time:q.time});queue.shift();saveQ()}
-    if(current)await load();
+  if(flushing)return;flushing=true;let rejected='';
+  try{while(queue.length){const q=queue[0];
+      try{await api('scan',{manifest:q.manifest,awb:q.awb,time:q.time})}
+      catch(e){if(!/locked|not on this manifest|Select an existing/i.test(e.message))throw e;
+        rejected='Not saved: '+q.awb+' ('+e.message+')';recent=recent.filter(r=>!(r.awb===q.awb&&r.manifest===q.manifest))}
+      queue.shift();saveQ();keep();render();
+    }
+    await load();if(rejected)say(rejected);
   }catch(e){say('Queue retained for retry: '+e.message)}finally{flushing=false}
 }
 function scan(v){
-  const awb=v.trim();if(!data||data.state!=='Open'||!awb)return;
-  const r=data.rows.find(x=>x.awb===awb);
-  if(!r){say('Invalid AWB for this manifest: '+awb);return}
-  if(r.scanned||queue.some(q=>q.manifest===current&&q.awb===awb)){say('Duplicate scan: '+awb);return}
-  queue.push({manifest:current,awb,time:new Date().toISOString()});saveQ();r.scanned=true;r.time=new Date().toISOString();render();say('Queued '+awb);flush();
+  const awb=v.trim();if(!open_().length||!awb)return;
+  const hits=chosen().flatMap(d=>d.rows.filter(r=>r.awb===awb).map(r=>({d,r})));
+  if(!hits.length){say('Invalid AWB for the selected manifests: '+awb);return}
+  const hit=hits.find(h=>h.d.state==='Open'&&!h.r.scanned);
+  if(!hit){say('Duplicate or locked scan: '+awb);return}
+  const time=new Date().toISOString(),manifest=hit.d.manifest;
+  queue.push({manifest,awb,time});saveQ();hit.r.scanned=true;hit.r.time=time;
+  recent=[{awb,manifest,time},...recent].slice(0,50);keep();render();say('Queued '+awb+' on '+manifest);flush();
 }
 $('scan').onclick=()=>{scan($('code').value);$('code').value=''};
 $('code').onkeydown=e=>{if(e.key==='Enter')$('scan').click()};
@@ -103,7 +167,7 @@ canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);drawing=true;ctx.
 canvas.onpointermove=e=>{if(drawing){ctx.lineTo(...point(e));ctx.stroke();signed=true}};
 canvas.onpointerup=canvas.onpointercancel=()=>drawing=false;$('clear').onclick=clearSig;
 async function signedPdf(snapshot, when, signature){
-  const original=await api('original');
+  const original=await api('original',{manifest:snapshot.manifest});
   const bytes=Uint8Array.from(atob(original.pdf),c=>c.charCodeAt(0));
   const doc=await PDFLib.PDFDocument.load(bytes);
   const parsed=await pdfDoc(bytes.slice());
@@ -153,22 +217,30 @@ async function signedPdf(snapshot, when, signature){
   return b64(await doc.save());
 }
 $('complete').onclick=async()=>{
-  if(!data||data.state!=='Open')return;
+  const targets=open_().map(d=>d.manifest);
+  if(!targets.length)return;
   const feName=$('fe').value.trim(),phone=$('phone').value.trim();
   if(!feName||!/^\+?[0-9 ()-]{7,20}$/.test(phone)||!signed)return say('Enter FE name, valid phone and signature.');
-  if(flushing||queue.some(q=>q.manifest===current))return say('Sync queued scans before handover.');
-  $('complete').disabled=true;
+  if(flushing||queue.some(q=>targets.includes(q.manifest)))return say('Sync queued scans before handover.');
+  $('complete').disabled=true;let finished=0;
   try{
     await load();
-    const pending=data.rows.filter(r=>!r.scanned).map(r=>r.awb);
-    if(pending.length&&!$('ack').checked)throw Error('Acknowledge pending parcels before signing.');
+    const left=m=>data[m].rows.filter(r=>!r.scanned).map(r=>r.awb);
+    if(targets.some(m=>left(m).length)&&!$('ack').checked)throw Error('Acknowledge pending parcels before signing.');
     const when=new Date(),signature=canvas.toDataURL('image/png');
-    say('Preparing signed PDF…');
-    const pdf=await signedPdf(data,when,signature);
-    await api('complete',{feName,phone,signature,pdf,pending,ack:$('ack').checked});
-    clearSig();await load();await manifests();say('Handover completed and archived.');
-  }catch(e){say(e.message)}finally{$('complete').disabled=false}
+    for(const m of targets){
+      if(data[m].state!=='Open')continue;
+      say('Preparing signed PDF for '+m+' ('+(finished+1)+' of '+targets.length+')…');
+      const pending=left(m),pdf=await signedPdf(data[m],when,signature);
+      await api('complete',{manifest:m,feName,phone,signature,pdf,pending,ack:$('ack').checked});
+      finished++;
+    }
+    clearSig();$('fe').value=$('phone').value='';saveDraft();await manifests();await load();say('Handover completed for '+finished+' manifest(s).');
+  }catch(e){
+    await manifests().then(load).catch(()=>{});
+    say((finished?finished+' manifest(s) completed. Press again for the rest. ':'')+e.message);
+  }finally{$('complete').disabled=false}
 };
-setInterval(()=>{if(current&&data?.state==='Open'&&!flushing&&!queue.some(q=>q.manifest===current))load().catch(()=>{})},30000);
-if(cfg.url)manifests().catch(e=>say(e.message));
-if(queue.length)flush();
+setInterval(()=>{if(open_().length&&!flushing&&!queue.length)load().catch(()=>{})},30000);
+drawList();render();
+if(cfg.url&&cfg.key)manifests().then(load).then(()=>say('Connected.')).then(flush).catch(e=>say('Showing saved data. '+e.message));

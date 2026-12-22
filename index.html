@@ -2,17 +2,19 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Hoora Dispatch</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#f1f5f9;color:#172337;font:16px/1.45 system-ui,sans-serif}main{max-width:720px;margin:auto;padding:16px}section,details{background:white;border:1px solid #dbe3ec;border-radius:14px;padding:16px;margin:12px 0}h1,h2,p{margin:0 0 10px}h2{font-size:19px}input,select,textarea,button{font:inherit;width:100%;padding:11px;border:1px solid #b8c6d5;border-radius:8px;margin:5px 0;background:white;color:inherit}button{cursor:pointer;background:#125bc1;color:white;font-weight:600;border:0}button:disabled{opacity:.5;cursor:default}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.stat{background:#e8f0fc;border-radius:9px;text-align:center;padding:10px}.stat b{display:block;font-size:25px}small{color:#526276}#msg{white-space:pre-wrap;color:#174b91;overflow-wrap:anywhere}canvas{width:100%;height:150px;border:1px solid #8a9cb1;border-radius:8px;touch-action:none}li{padding:7px;border-bottom:1px solid #dbe3ec;overflow-wrap:anywhere}ul{padding-left:20px}label{display:block}summary{cursor:pointer;font-weight:600}[hidden]{display:none!important}
+*{box-sizing:border-box}body{margin:0;background:#f1f5f9;color:#172337;font:16px/1.45 system-ui,sans-serif}main{max-width:720px;margin:auto;padding:16px}section,details{background:white;border:1px solid #dbe3ec;border-radius:14px;padding:16px;margin:12px 0}h1,h2,p{margin:0 0 10px}h2{font-size:19px}input,select,textarea,button{font:inherit;width:100%;padding:11px;border:1px solid #b8c6d5;border-radius:8px;margin:5px 0;background:white;color:inherit}button{cursor:pointer;background:#125bc1;color:white;font-weight:600;border:0}button:disabled{opacity:.5;cursor:default}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.stat{background:#e8f0fc;border-radius:9px;text-align:center;padding:10px}.stat b{display:block;font-size:25px}small{color:#526276}#msg{white-space:pre-wrap;color:#174b91;overflow-wrap:anywhere}canvas{width:100%;height:150px;border:1px solid #8a9cb1;border-radius:8px;touch-action:none}li{padding:7px;border-bottom:1px solid #dbe3ec;overflow-wrap:anywhere}ul{padding-left:20px}label{display:block}summary{cursor:pointer;font-weight:600}[hidden]{display:none!important}label.pick{display:flex;gap:10px;align-items:center;padding:11px;border:1px solid #b8c6d5;border-radius:8px;margin:6px 0;overflow-wrap:anywhere}label.pick input{width:22px;height:22px;margin:0;flex:none}label.pick:has(:checked){border-color:#125bc1;background:#e8f0fc}label.pick:has(:disabled){opacity:.45}button.plain{background:#e8f0fc;color:#125bc1}#last{background:#f1f5f9;border-radius:9px;padding:12px;margin:10px 0}#last b{display:block;font-size:24px;overflow-wrap:anywhere}
 </style></head><body><main>
 <h1>Hoora Dispatch</h1><p>Manifest scanning and courier handover</p>
 <details id="setup"><summary>Connection settings</summary>
 <label>Apps Script web app URL<input id="url" type="url" placeholder="https://script.google.com/macros/s/.../exec"></label>
 <label>Dispatch key<input id="key" type="password" autocomplete="current-password"></label>
-<button id="connect">Connect</button><small>Key is retained for this browser session.</small></details>
-<section><h2>Manifest</h2><select id="man"><option value="">Select manifest</option></select>
+<button id="connect">Connect</button><button id="forget" class="plain">Forget key on this device</button><small>URL and key stay saved on this device.</small></details>
+<section><h2>Manifests</h2><small id="picked">Tick one or more from the same courier.</small>
+<div id="manlist"></div><details id="oldBox"><summary>Completed manifests</summary><div id="oldlist"></div></details>
+<button id="none" class="plain">Clear selection</button>
 <button id="refresh">Refresh manifests</button>
-<details><summary>Upload original PDF</summary>
-<input id="file" type="file" accept="application/pdf">
+<details id="uploadBox"><summary>Upload original PDF</summary>
+<input id="file" type="file" accept="application/pdf"><small id="fileName"></small>
 <label>Manifest ID<input id="mid"></label><label>Courier<input id="courier"></label>
 <label>Extracted AWBs, one per line<textarea id="awbs" rows="5"></textarea></label>
 <small>Review the extracted list against the PDF before uploading.</small>
@@ -22,6 +24,8 @@
 <div id="scanArea"><h2>Scan parcel</h2><button id="camera">Start camera</button><div id="reader"></div>
 <input id="code" placeholder="Enter AWB" autocomplete="off"><button id="scan">Record scan</button>
 <button id="retry">Sync queued scans</button></div>
+<div id="last" hidden></div>
+<details open><summary>Recent scans</summary><ul id="recent"></ul></details>
 <details open><summary>Pending AWBs</summary><ul id="pending"></ul></details>
 <details><summary>Scanned AWBs</summary><ul id="scanned"></ul></details></section>
 <section id="handover" hidden><h2>Courier handover</h2>
@@ -29,9 +33,9 @@
 <label>FE signature</label><canvas id="sig" width="900" height="300"></canvas><button id="clear">Clear signature</button>
 <label><input id="ack" type="checkbox" style="width:auto"> FE acknowledges all listed pending parcels, if any.</label>
 <p id="pickup"></p><button id="complete">Complete handover and archive PDF</button></section>
-<section><p id="msg" role="status">Connect to begin.</p><a id="final" hidden target="_blank" rel="noopener">Open signed PDF</a></section>
+<section><p id="msg" role="status">Connect to begin.</p><div id="final"></div></section>
 </main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
-<script src="app.js"></script></body></html>
+<script src="app.js?v=2"></script></body></html>
